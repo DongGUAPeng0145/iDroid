@@ -156,13 +156,13 @@ final class IpaPayload {
         // The offset table ends where the trailer begins, and holds one entry per object.
         if (objects < 1 || top < 0 || top >= objects || table < 8 || table > trailer) return null;
         if (objects > (trailer - table) / offsetSize) return null;
-        long start = unsigned(data, (int) (table + top * offsetSize), offsetSize);
-        if (start < 0 || start >= table) return null;
+        long start = position(data, table, offsetSize, top);
+        if (start < 0) return null;
         int marker = data[(int) start] & 0xff;
         if ((marker & 0xf0) != 0xd0) return null;
         int[] next = new int[1];
         long count = length(data, marker, (int) start + 1, next);
-        if (count < 0 || count > (trailer - next[0]) / refSize / 2) return null;
+        if (count < 0 || next[0] < 0 || count > (trailer - next[0]) / refSize / 2) return null;
         int keys = next[0], values = keys + (int) count * refSize;
         Map<String, String> out = new HashMap<>();
         for (int i = 0; i < count; i++) {
@@ -170,27 +170,41 @@ final class IpaPayload {
             long valueRef = unsigned(data, values + i * refSize, refSize);
             // A reference outside the object count makes the whole list unreadable, not just a pair.
             if (keyRef < 0 || keyRef >= objects || valueRef < 0 || valueRef >= objects) return null;
-            String key = string(data, table, offsetSize, keyRef);
-            if (key == null) return null;
-            String value = string(data, table, offsetSize, valueRef);
-            // A value that is not a string (a bool, an array, a number) is a valid property list.
-            if (value != null) out.put(key, value);
+            long keyAt = position(data, table, offsetSize, keyRef);
+            if (keyAt < 0) return null;  // the offset table names no object for this key
+            String key = string(data, table, keyAt);
+            if (key == null) return null;  // keys are strings, and this one is not one
+            long valueAt = position(data, table, offsetSize, valueRef);
+            if (valueAt < 0) return null;  // the table names no object for this value either
+            int valueMarker = data[(int) valueAt] & 0xff, type = valueMarker & 0xf0;
+            // A value that is a well-formed object of another type (a bool, a number, an array)
+            // is a valid property list, and is not wanted here.
+            if (type != 0x50 && type != 0x60) continue;
+            String value = string(data, table, valueAt);
+            if (value == null) return null;  // a string whose length or bytes run past the objects
+            out.put(key, value);
         }
         return out;
     }
 
-    private static String string(byte[] data, long table, int offsetSize, long ref) {
-        if (ref < 0) return null;
+    /** Where object `ref` starts, or -1 when the offset table gives no object of the region. */
+    private static long position(byte[] data, long table, int offsetSize, long ref) {
+        if (ref < 0) return -1;
         long at = table + ref * offsetSize;
-        if (at < 0 || at + offsetSize > data.length) return null;
-        int pos = (int) unsigned(data, (int) at, offsetSize);
-        if (pos < 0 || pos >= table) return null;
-        int marker = data[pos] & 0xff, type = marker & 0xf0;
+        if (at < 0 || at + offsetSize > data.length) return -1;
+        long pos = unsigned(data, (int) at, offsetSize);
+        return pos >= 8 && pos < table ? pos : -1;
+    }
+
+    /** The string at `pos`, or null when it is not one or its bytes run past the objects. */
+    private static String string(byte[] data, long table, long pos) {
+        int marker = data[(int) pos] & 0xff, type = marker & 0xf0;
         if (type != 0x50 && type != 0x60) return null;
         int[] next = new int[1];
-        long length = length(data, marker, pos + 1, next);
+        long length = length(data, marker, (int) pos + 1, next);
+        if (length < 0) return null;
         long bytes = type == 0x60 ? length * 2 : length;
-        if (length < 0 || bytes > table - next[0]) return null;
+        if (next[0] < 0 || bytes > table - next[0]) return null;
         return new String(data, next[0], (int) bytes,
                 type == 0x60 ? StandardCharsets.UTF_16BE : StandardCharsets.US_ASCII);
     }

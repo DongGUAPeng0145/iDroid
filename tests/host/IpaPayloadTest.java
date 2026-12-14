@@ -201,6 +201,16 @@ public final class IpaPayloadTest {
             write(new File(dir, "Info.plist"), referenced);
             write(new File(dir, "Reader"), "Mach-O");
             check(IpaPayload.BAD_INFO.equals(IpaPayload.check(badRef)));
+            // A reference that names an existing object whose offset is past the object region:
+            // the last offset belongs to LSRequiresIPhoneOS, whose value nothing here wants, but
+            // an offset that points nowhere is not the same as a value that is not a string.
+            File badOffset = new File(home, "bad-offset");
+            dir = app(badOffset, "Reader.app");
+            byte[] offset = binary("com.example.reader", "Reader");
+            offset[offset.length - 32 - 9 + 8] = (byte) 0xff;  // the ninth of nine one-byte offsets
+            write(new File(dir, "Info.plist"), offset);
+            write(new File(dir, "Reader"), "Mach-O");
+            check(IpaPayload.BAD_INFO.equals(IpaPayload.check(badOffset)));
 
             // No Payload/ at all is the caller's own failure, not this check's.
             File bare = new File(home, "bare");
