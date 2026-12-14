@@ -124,8 +124,12 @@ final class Installer {
             if (!part.mkdir()) throw new IOException("Cannot create staging directory");
             staging = part;
             int found = unpack(c, uri, part, store, job);
+            String incomplete = found == 0 ? IpaPayload.check(part) : null;
             if (found != 0) {
                 failure = c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, job.name);
+            } else if (incomplete != null) {
+                // The daemon would refuse this too, but only after copying it into the inbox.
+                failure = incomplete;
             } else {
                 // 先记录等待状态再发布完整目录，避免覆盖客体刚写回的结果。
                 store.save(job, "waiting", "");
