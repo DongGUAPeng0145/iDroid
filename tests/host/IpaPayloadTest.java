@@ -158,17 +158,50 @@ public final class IpaPayloadTest {
                 write(new File(dir, name.substring(0, name.length() - 4)), "Mach-O");
             }
             check(IpaPayload.ONE_APP.equals(IpaPayload.check(two)));
-            // macOS leaves ._Name.app beside Name.app when it zips: that is not a second app.
-            File doubled = new File(home, "doubled");
-            app = app(doubled, "Reader.app");
-            write(new File(app, "Info.plist"), xml("com.example.reader", "Reader"));
-            write(new File(app, "Reader"), "Mach-O");
-            write(new File(doubled, "Payload/._Reader.app"), "AppleDouble");
-            check(IpaPayload.check(doubled) == null);
+            // macOS leaves ._Name beside Name when it zips: the installer drops those before it
+            // publishes, so the daemon counts the one app. What it keeps, the check refuses.
+            check(IpaPayload.sidecar("Payload/._Reader.app"));
+            check(IpaPayload.sidecar("Payload/Reader.app/._CodeSignature"));
+            check(IpaPayload.sidecar("Payload/._Reader.app/"));
+            check(!IpaPayload.sidecar("Payload/Reader.app"));
+            check(!IpaPayload.sidecar("Payload/Reader.app/Reader"));
+            check(!IpaPayload.sidecar("Payload/Reader.app/Reader.app"));
             // A .app that is a file, not a directory.
             File file = new File(home, "file-app");
             write(new File(file, "Payload/Reader.app"), "not a directory");
             check(IpaPayload.ONE_APP.equals(IpaPayload.check(file)));
+
+            // An XML dictionary that parses but is not a property list: a key with no value
+            // before the next one, a value with no key, and a key left at the end.
+            for (String body : new String[]{
+                    "<key>CFBundleIdentifier</key><key>CFBundleExecutable</key><string>Reader</string>",
+                    "<string>Reader</string><key>CFBundleIdentifier</key><string>com.example.reader</string>",
+                    "<key>CFBundleIdentifier</key><string>com.example.reader</string><key>CFBundleExecutable</key>"}) {
+                File malformed = new File(home, "malformed-" + Math.abs(body.hashCode()));
+                File dir = app(malformed, "Reader.app");
+                write(new File(dir, "Info.plist"), "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict>"
+                        + body + "</dict></plist>\n");
+                write(new File(dir, "Reader"), "Mach-O");
+                check(IpaPayload.BAD_INFO.equals(IpaPayload.check(malformed)));
+            }
+
+            // The offset table of a binary property list stops before the trailer, so a count
+            // larger than the table holds, or a reference past the last object, is not readable.
+            File shortTable = new File(home, "short-table");
+            File dir = app(shortTable, "Reader.app");
+            byte[] counted = binary("com.example.reader", "Reader");
+            counted[counted.length - 32 + 15]++;  // one more object than the table has offsets for
+            write(new File(dir, "Info.plist"), counted);
+            write(new File(dir, "Reader"), "Mach-O");
+            check(IpaPayload.BAD_INFO.equals(IpaPayload.check(shortTable)));
+            File badRef = new File(home, "bad-ref");
+            dir = app(badRef, "Reader.app");
+            byte[] referenced = binary("com.example.reader", "Reader");
+            referenced[8 + 1] = (byte) 200;  // the first key of the dictionary points at no object
+            write(new File(dir, "Info.plist"), referenced);
+            write(new File(dir, "Reader"), "Mach-O");
+            check(IpaPayload.BAD_INFO.equals(IpaPayload.check(badRef)));
+
             // No Payload/ at all is the caller's own failure, not this check's.
             File bare = new File(home, "bare");
             check(bare.mkdirs());

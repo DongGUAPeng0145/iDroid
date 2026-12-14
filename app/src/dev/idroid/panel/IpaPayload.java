@@ -33,6 +33,19 @@ final class IpaPayload {
 
     private IpaPayload() { }
 
+    /**
+     * macOS's ._NAME beside NAME: the extended attributes of NAME, not a file of the app.
+     *
+     * The installer leaves those out of what it publishes (Installer.extract), because the daemon
+     * counts every entry of Payload/ whose extension is app: Payload/._Name.app is a second app to
+     * it, and the install fails. scripts/install-ipa.sh leaves them out the same way.
+     */
+    static boolean sidecar(String name) {
+        int end = name.endsWith("/") ? name.length() - 1 : name.length();
+        int slash = name.lastIndexOf('/', end - 1);
+        return name.startsWith("._", slash + 1);
+    }
+
     /** What the daemon would say about the app in `staging`, or null when it can install it. */
     static String check(File staging) {
         File payload = new File(staging, "Payload");
@@ -41,8 +54,7 @@ final class IpaPayload {
         File app = null;
         int apps = 0;
         for (String name : names) {
-            // ._Name.app is macOS's AppleDouble of Name.app, not a second app.
-            if (!name.endsWith(".app") || name.startsWith("._")) continue;
+            if (!name.endsWith(".app")) continue;
             if (++apps > 1) return ONE_APP;
             app = new File(payload, name);
         }
@@ -98,12 +110,16 @@ final class IpaPayload {
                 if (n.getNodeType() != Node.ELEMENT_NODE) continue;
                 Element e = (Element) n;
                 if (e.getTagName().equals("key")) {
+                    // Two keys in a row: the first has no value, so this is not a property list.
+                    if (key != null) return null;
                     key = e.getTextContent();
-                } else if (key != null) {
+                } else {
+                    if (key == null) return null;  // a value with no key
                     if (e.getTagName().equals("string")) values.put(key, e.getTextContent());
                     key = null;
                 }
             }
+            if (key != null) return null;  // a key left without a value
             return values;
         } catch (Exception unreadable) {
             return null;  // not a property list this parser takes, or not one at all
@@ -137,21 +153,28 @@ final class IpaPayload {
         if (offsetSize < 1 || offsetSize > 8 || refSize < 1 || refSize > 8) return null;
         long objects = unsigned(data, trailer + 8, 8), top = unsigned(data, trailer + 16, 8),
                 table = unsigned(data, trailer + 24, 8);
-        if (objects < 1 || top < 0 || top >= objects || table < 8 || table > data.length) return null;
-        if (objects > (data.length - table) / offsetSize) return null;
+        // The offset table ends where the trailer begins, and holds one entry per object.
+        if (objects < 1 || top < 0 || top >= objects || table < 8 || table > trailer) return null;
+        if (objects > (trailer - table) / offsetSize) return null;
         long start = unsigned(data, (int) (table + top * offsetSize), offsetSize);
-        if (start < 0 || start >= data.length) return null;
+        if (start < 0 || start >= table) return null;
         int marker = data[(int) start] & 0xff;
         if ((marker & 0xf0) != 0xd0) return null;
         int[] next = new int[1];
         long count = length(data, marker, (int) start + 1, next);
-        if (count < 0 || count > (data.length - next[0]) / refSize / 2) return null;
+        if (count < 0 || count > (trailer - next[0]) / refSize / 2) return null;
         int keys = next[0], values = keys + (int) count * refSize;
         Map<String, String> out = new HashMap<>();
         for (int i = 0; i < count; i++) {
-            String key = string(data, table, offsetSize, unsigned(data, keys + i * refSize, refSize));
-            String value = string(data, table, offsetSize, unsigned(data, values + i * refSize, refSize));
-            if (key != null && value != null) out.put(key, value);
+            long keyRef = unsigned(data, keys + i * refSize, refSize);
+            long valueRef = unsigned(data, values + i * refSize, refSize);
+            // A reference outside the object count makes the whole list unreadable, not just a pair.
+            if (keyRef < 0 || keyRef >= objects || valueRef < 0 || valueRef >= objects) return null;
+            String key = string(data, table, offsetSize, keyRef);
+            if (key == null) return null;
+            String value = string(data, table, offsetSize, valueRef);
+            // A value that is not a string (a bool, an array, a number) is a valid property list.
+            if (value != null) out.put(key, value);
         }
         return out;
     }
@@ -161,13 +184,13 @@ final class IpaPayload {
         long at = table + ref * offsetSize;
         if (at < 0 || at + offsetSize > data.length) return null;
         int pos = (int) unsigned(data, (int) at, offsetSize);
-        if (pos < 0 || pos >= data.length) return null;
+        if (pos < 0 || pos >= table) return null;
         int marker = data[pos] & 0xff, type = marker & 0xf0;
         if (type != 0x50 && type != 0x60) return null;
         int[] next = new int[1];
         long length = length(data, marker, pos + 1, next);
         long bytes = type == 0x60 ? length * 2 : length;
-        if (length < 0 || bytes > data.length - next[0]) return null;
+        if (length < 0 || bytes > table - next[0]) return null;
         return new String(data, next[0], (int) bytes,
                 type == 0x60 ? StandardCharsets.UTF_16BE : StandardCharsets.US_ASCII);
     }

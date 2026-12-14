@@ -192,6 +192,9 @@ final class Installer {
         byte[] buf = new byte[1 << 16];
         for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
             any = true;
+            // macOS stores a file's extended attributes as ._NAME beside it, and the daemon counts
+            // Payload/._Name.app as a second app: leave them out, as scripts/install-ipa.sh does.
+            if (IpaPayload.sidecar(e.getName())) continue;
             File f = InstallJobs.payloadFile(to, e.getName());
             if (f == null) continue;
             payload = true;
