@@ -20,7 +20,7 @@ A frame crosses the host in stages, each on a thread that wakes for it:
 | `m2v-submit`, `m2v-complete` | the library's submissions and their completions |
 | `gpu-service` | the host's own service thread (the accelerator's interrupt work) |
 | `display-link` | the display relay's |
-| `gpu-client-N` | one connection's request thread, one per guest process |
+| `gpu-client-N` | one connection's request thread (one connection per guest process) |
 
 The library's background shader compile pool shares the window thread's prefix
 (`reims-vgpu.grap…`), so the names are matched as a list, not as a prefix of the process.
@@ -29,7 +29,8 @@ A frame's threads are placed:
 - once as the host starts, after the device is up (`perf_.apply_placement()` in `start`, which
   runs once, before the listener accepts its first connection);
 - once for `gpu-service`, as that thread starts;
-- once for each `gpu-client-N` connection thread, as the thread names itself (the scan waits
+- once for each `gpu-client-N` connection thread, as the thread names itself, and its record is
+  dropped when the connection ends (the scan waits
   500 ms between looks, and a client accepted during that wait is not seen by a later scan
   until another `QueueCreate` succeeds, or never on a process that only waits on frames);
 - and then on every `QueueCreate` that succeeds, which bursts when the guest's renderer starts.

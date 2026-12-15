@@ -255,6 +255,13 @@ class GpuPerf {
     return place_one_locked(Thread{tid, name});
   }
 
+  // A thread this host started and has now finished: its record goes, so a TID Linux reuses for
+  // another thread is not taken for the one already placed.
+  void forget_thread(int32_t tid) {
+    std::lock_guard<std::mutex> hold(lock_);
+    boosted_.erase(tid);
+  }
+
   // Each thread of this process whose work is a frame's. QueueCreate bursts call this often: a
   // full scan waits 500 ms after the last (the first always scans), and a thread it has placed is
   // not placed again unless its TID now names another thread.

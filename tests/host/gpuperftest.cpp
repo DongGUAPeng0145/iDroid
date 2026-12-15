@@ -450,6 +450,10 @@ void test_direct_placement() {
   perf.apply_placement();
   check(fake.nices.size() == 5 && fake.nices.back().first == 114,
         "the next scan retries it and places it");
+  // A finished connection thread's record is retired, so a reused TID is placed anew.
+  perf.forget_thread(114);
+  check(perf.place_thread(114, "gpu-client-2"), "a reused TID takes the placement again");
+  check(fake.nices.size() == 6, "with a fresh call");
 }
 
 void test_frame_thread_names() {
