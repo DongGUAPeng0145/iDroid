@@ -20,7 +20,7 @@ A frame crosses the host in stages, each on a thread that wakes for it:
 | `m2v-submit`, `m2v-complete` | the library's submissions and their completions |
 | `gpu-service` | the host's own service thread (the accelerator's interrupt work) |
 | `display-link` | the display relay's |
-| `gpu-client-N` | one connection's request thread (one connection per guest process) |
+| `gpu-client-N` | the request thread of one accepted connection (one connection per guest process) |
 
 The library's background shader compile pool shares the window thread's prefix
 (`reims-vgpu.grap…`), so the names are matched as a list, not as a prefix of the process.
